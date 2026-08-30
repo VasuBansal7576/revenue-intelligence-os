@@ -8,8 +8,10 @@ if [[ -n "${CDI_JOB_STORE_PATH:-}" ]]; then
 fi
 
 export PYTHONPATH="${PYTHONPATH:-apps/api}"
+export NODE_ENV=production
+cdi_python="${CDI_PYTHON:-python3}"
 
-exec python -m uvicorn app.main:app \
+exec "$cdi_python" -m uvicorn app.main:app \
   --host "${CDI_API_HOST:-127.0.0.1}" \
   --port "${CDI_API_PORT:-8010}" \
   --proxy-headers \

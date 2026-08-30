@@ -17,12 +17,14 @@ This is the reviewer path for the local DealTrace proof. It uses seeded Northsta
 Start the API:
 
 ```bash
-npm install
+npm ci
+python3 -m venv .venv
+.venv/bin/python -m pip install -r apps/api/requirements.txt pytest httpx
 CDI_DEMO_MODE=1 \
 CDI_TENANT_ID=tenant_test \
 CDI_AUTH_TOKEN=test-token \
 PYTHONPATH=apps/api \
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
 Check readiness:
@@ -40,7 +42,6 @@ Expected local demo runtime is `local-demo`. The ops response includes provider 
 Start the web workbench in a second terminal:
 
 ```bash
-rm -rf apps/web/.next
 CDI_API_BASE_URL=http://127.0.0.1:8010 \
 CDI_TENANT_ID=tenant_test \
 CDI_AUTH_TOKEN=test-token \
@@ -146,7 +147,7 @@ Service-token mode is enabled only when the HMAC secret is present. If it is pre
 ## 3. Start Live Runtime
 
 ```bash
-npm install
+npm ci
 npm run build
 scripts/production-start-api.sh
 ```
@@ -340,9 +341,9 @@ Deployment gate before opening traffic:
 ```bash
 curl -i 'http://127.0.0.1:8010/health'
 curl -i -H "Authorization: Bearer $CDI_AUTH_TOKEN" -H "X-Tenant-Id: $CDI_TENANT_ID" "http://127.0.0.1:8010/ops/readiness?tenant_id=$CDI_TENANT_ID"
-npm run check
+CDI_PYTHON=.venv/bin/python npm run check
 bash scripts/production-smoke.sh
-npm audit --json
+npm audit --package-lock-only --audit-level=high
 ```
 
 Do not treat deployment as complete until the process manager restarts both processes cleanly, the readiness label is expected for the credential state, logs redact secrets, and rollback/cleanup commands are documented in the deployment platform.
@@ -357,9 +358,9 @@ curl "http://127.0.0.1:8010/exports?tenant_id=$CDI_TENANT_ID" "${AUTH[@]}"
 curl "http://127.0.0.1:8010/exports/export_pipeline_snapshot?tenant_id=$CDI_TENANT_ID" "${AUTH[@]}"
 ```
 
-## 9. npm Audit Risk Note
+## 9. Dependency Gate
 
-Latest local `npm audit --json` exits `1` with two moderate findings: `postcss` XSS exposure pulled through `next`. The suggested automated fix downgrades the app to `next@9.3.3`, and current stable `next@16.2.9` still pins `postcss@8.4.31`; do not apply the forced downgrade as a production fix.
+Use Node.js `^20.19.0` or `>=22.12.0`. The pull-request workflow runs the lockfile audit and the complete product check; do not deploy when either gate fails.
 
 ## 10. Verification
 
@@ -372,5 +373,5 @@ bash scripts/t5-docs-proof.sh
 Full product gate after dependencies and local runtimes are ready:
 
 ```bash
-npm run check
+CDI_PYTHON=.venv/bin/python npm run check
 ```

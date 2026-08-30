@@ -240,12 +240,40 @@ a:hover {
 }
 
 .pipeline-export-result {
+  display: grid;
+  gap: var(--space-2);
   min-height: 88px;
   border: 1px solid var(--border-subtle);
   border-radius: 8px;
   padding: var(--space-4);
   background: var(--surface-elevated);
   color: var(--text-secondary);
+}
+
+.pipeline-export-result strong {
+  color: var(--status-success);
+}
+
+.pipeline-export-rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pipeline-export-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-2);
+}
+
+.pipeline-export-rows a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 .pipeline-export-result-allowed {

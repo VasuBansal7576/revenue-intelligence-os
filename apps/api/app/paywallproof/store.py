@@ -1,3 +1,4 @@
+from collections.abc import Callable
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 import hashlib
@@ -13,6 +14,26 @@ from app.paywallproof.errors import PaywallProofError
 
 
 SESSION_TOKEN = re.compile(r"^[A-Za-z0-9_-]{43}$")
+BillingStatus = Literal["none", "active", "canceled"]
+BillingMode = Literal["none", "local_replay"]
+
+
+def billing_status(value: object) -> BillingStatus:
+    if value == "none":
+        return "none"
+    if value == "active":
+        return "active"
+    if value == "canceled":
+        return "canceled"
+    raise PaywallProofError("TARGET_UNAVAILABLE", 503)
+
+
+def billing_mode(value: object) -> BillingMode:
+    if value == "none":
+        return "none"
+    if value == "local_replay":
+        return "local_replay"
+    raise PaywallProofError("TARGET_UNAVAILABLE", 503)
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,13 +43,13 @@ class UserRecord:
     tenant_id: str
     fixture_marker: str
     customer_id: str | None
-    status: str
+    status: BillingStatus
     subscription_id: str | None
     price_id: str | None
     initial_payment_confirmed: bool
     cancel_at_period_end: bool
     period_end: int | None
-    billing_mode: str
+    billing_mode: BillingMode
     last_event_created: int
 
 
@@ -125,13 +146,13 @@ class PaywallProofStore:
             tenant_id=row["tenant_id"],
             fixture_marker=row["fixture_marker"],
             customer_id=row["customer_id"],
-            status=row["status"],
+            status=billing_status(row["status"]),
             subscription_id=row["subscription_id"],
             price_id=row["price_id"],
             initial_payment_confirmed=bool(row["initial_payment_confirmed"]),
             cancel_at_period_end=bool(row["cancel_at_period_end"]),
             period_end=row["period_end"],
-            billing_mode=row["billing_mode"],
+            billing_mode=billing_mode(row["billing_mode"]),
             last_event_created=row["last_event_created"],
         )
 
@@ -237,7 +258,7 @@ class PaywallProofStore:
                 time.gmtime(expires_at / 1000),
             )
             return {
-                "cookie": f"rio_session={token}",
+                "cookie": f"pp_session={token}",
                 "expiresAt": f"{expires_iso}.{expires_at % 1000:03d}Z",
             }
 
@@ -255,18 +276,6 @@ class PaywallProofStore:
                 (token_hash(token), int(time.time() * 1000)),
             ).fetchone()
             return self._user(row)
-
-    def customer_user(self, customer_id: str) -> UserRecord:
-        with closing(self._connect()) as database:
-            user = self._user(
-                database.execute(
-                    "SELECT * FROM paywallproof_users WHERE customer_id = ?",
-                    (customer_id,),
-                ).fetchone()
-            )
-            if user is None:
-                raise PaywallProofError("CUSTOMER_NOT_OWNED", 403)
-            return user
 
     def billing_snapshot(self, *, principal_id: str, run_id: str) -> UserRecord:
         with closing(self._connect()) as database:
@@ -292,14 +301,14 @@ class PaywallProofStore:
                 (principal_id,),
             )
 
-    def apply_event(
+    def apply_replay_event(
         self,
         *,
         event_id: str,
         raw_body: bytes,
         created: int,
-        user: UserRecord,
-        billing: BillingProjection,
+        customer_id: str,
+        project_billing: Callable[[UserRecord], BillingProjection],
     ) -> Literal["processed", "duplicate", "stale"]:
         payload_hash = hashlib.sha256(raw_body).hexdigest()
         with self._transaction() as database:
@@ -311,7 +320,15 @@ class PaywallProofStore:
                 if previous["payload_hash"] != payload_hash or previous["mode"] != "local_replay":
                     raise PaywallProofError("EVENT_ID_CONFLICT", 409)
                 return "duplicate"
-            current = self._owned_user(database, user.principal_id, user.run_id)
+            current = self._user(
+                database.execute(
+                    "SELECT * FROM paywallproof_users WHERE customer_id = ?",
+                    (customer_id,),
+                ).fetchone()
+            )
+            if current is None:
+                raise PaywallProofError("CUSTOMER_NOT_OWNED", 403)
+            billing = project_billing(current)
             if current.customer_id != billing.customer_id:
                 raise PaywallProofError("CUSTOMER_MAPPING_CHANGED", 409)
             if current.billing_mode not in ("none", "local_replay"):

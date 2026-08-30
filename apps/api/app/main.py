@@ -16,6 +16,7 @@ from app.paywallproof import (
     error_response as paywallproof_error_response,
     router as paywallproof_router,
 )
+from app.paywallproof.boundary import StagingBoundaryMiddleware
 from app.pipeline.router import router as pipeline_router
 from app.revenue.router import router as revenue_router
 from app.temporal.router import router as temporal_router
@@ -30,6 +31,7 @@ PROVIDER_REQUIREMENTS: Final = (
 
 app = FastAPI(title="Causal Deal Intelligence API", version="0.1.0")
 app.middleware("http")(tenant_boundary_middleware)
+app.add_middleware(StagingBoundaryMiddleware)
 app.include_router(deals_router)
 app.include_router(intelligence_router)
 app.include_router(ingestion_router)

@@ -1,29 +1,68 @@
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 import hashlib
 import hmac
 import json
+import logging
 import re
 import time
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, Request
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
-from starlette.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.routing import APIRoute
+from pydantic import AfterValidator, BaseModel, BeforeValidator, ConfigDict, Field, ValidationError
+from starlette.responses import JSONResponse, Response
 
 from app.config import get_settings
-from app.paywallproof.config import PaywallProofSettings, get_paywallproof_settings
+from app.paywallproof.boundary import (
+    authorized_staging_settings,
+    json_response,
+)
+from app.paywallproof.config import (
+    PaywallProofSettings,
+    constant_time_ascii_equal,
+    get_paywallproof_settings,
+)
 from app.paywallproof.errors import PaywallProofError
 from app.paywallproof.store import BillingProjection, PaywallProofStore, UserRecord
 from app.revenue.export_service import pipeline_export_snapshot
 
 
-Identifier = Annotated[str, Field(min_length=1, max_length=255)]
+def unpadded(value: str) -> str:
+    if value.strip() != value:
+        raise ValueError("identifier must be unpadded")
+    return value
+
+
+Identifier = Annotated[
+    str,
+    Field(min_length=1, max_length=255),
+    AfterValidator(unpadded),
+]
+
+
+def false_literal(value: object) -> Literal[False]:
+    if value is not False:
+        raise ValueError("value must be false")
+    return False
+
+
+FalseLiteral = Annotated[Literal[False], BeforeValidator(false_literal)]
 FIXTURE_LIMIT = 2_048
 REQUEST_LIMIT = 262_144
-CUSTOMER_ID = re.compile(r"^(?:[0-9a-fA-F-]{36}|cus_[A-Za-z0-9_]+)$")
+CUSTOMER_ID = re.compile(
+    r"^(?:"
+    r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-"
+    r"[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+    r"|cus_[A-Za-z0-9_]+"
+    r")$"
+)
+logger = logging.getLogger(__name__)
 
 
 class StrictModel(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
 class CreateUserRequest(StrictModel):
@@ -43,7 +82,7 @@ class RunRequest(StrictModel):
 
 class ReplayPrice(StrictModel):
     id: Identifier
-    livemode: Literal[False]
+    livemode: FalseLiteral
 
 
 class ReplayItem(StrictModel):
@@ -53,7 +92,7 @@ class ReplayItem(StrictModel):
 
 class ReplayItems(StrictModel):
     data: Annotated[list[ReplayItem], Field(min_length=1, max_length=1)]
-    has_more: Literal[False] | None = None
+    has_more: FalseLiteral | None = None
 
 
 class ReplaySubscriptionDetails(StrictModel):
@@ -67,7 +106,7 @@ class ReplayParent(StrictModel):
 class ReplayInvoice(StrictModel):
     id: Identifier | None = None
     object: Literal["invoice"] | None = None
-    livemode: Literal[False]
+    livemode: FalseLiteral
     status: str | None
     customer: Identifier | None = None
     billing_reason: str | None = None
@@ -82,7 +121,7 @@ class ReplayMetadata(StrictModel):
 class ReplaySubscription(StrictModel):
     id: Identifier
     object: Literal["subscription"]
-    livemode: Literal[False]
+    livemode: FalseLiteral
     customer: Identifier
     metadata: ReplayMetadata
     status: Literal["active", "canceled"]
@@ -103,62 +142,43 @@ class ReplayEvent(StrictModel):
         "customer.subscription.updated",
         "customer.subscription.deleted",
     ]
-    livemode: Literal[False]
+    livemode: FalseLiteral
     created: Annotated[int, Field(ge=0)]
     data: ReplayData
 
 
-router = APIRouter(tags=["paywallproof-staging"])
+class PaywallProofRoute(APIRoute):
+    def get_route_handler(self) -> Callable[[Request], Awaitable[Response]]:
+        route_handler = super().get_route_handler()
+
+        async def contract_handler(request: Request) -> Response:
+            try:
+                return await route_handler(request)
+            except PaywallProofError:
+                raise
+            except RequestValidationError:
+                raise PaywallProofError("INVALID_REQUEST", 400) from None
+            except Exception:
+                logger.exception(
+                    "Unexpected PaywallProof route failure",
+                    extra={"method": request.method, "route": self.path},
+                )
+                raise PaywallProofError("TARGET_UNAVAILABLE", 503) from None
+
+        return contract_handler
 
 
-def no_store_headers() -> dict[str, str]:
-    return {
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-    }
-
-
-def json_response(content: Any, status_code: int = 200) -> JSONResponse:
-    return JSONResponse(
-        status_code=status_code,
-        content=content,
-        headers=no_store_headers(),
-    )
+router = APIRouter(tags=["paywallproof-staging"], route_class=PaywallProofRoute)
 
 
 async def error_response(_: Request, error: PaywallProofError) -> JSONResponse:
     return json_response({"error": error.code}, error.status_code)
 
 
-def runtime_settings() -> PaywallProofSettings:
-    settings = get_paywallproof_settings()
-    if not settings.available:
-        raise PaywallProofError("NOT_FOUND", 404)
-    if not settings.configured():
-        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
-    application = get_settings()
-    if not application.demo_mode or not application.tenant_id:
-        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
-    for value in (
-        settings.adapter_token,
-        settings.replay_secret,
-        settings.price_id,
-        settings.build_id,
-    ):
-        if value is None or not value or value.strip() != value:
-            raise PaywallProofError("TARGET_UNAVAILABLE", 503)
-    return settings
-
-
 def staging_settings(
     request: Request,
-    settings: Annotated[PaywallProofSettings, Depends(runtime_settings)],
 ) -> PaywallProofSettings:
-    authorization = request.headers.get("authorization")
-    expected = f"Bearer {settings.adapter_token}"
-    if authorization is None or not hmac.compare_digest(authorization, expected):
-        raise PaywallProofError("ADAPTER_AUTH_REQUIRED", 401)
-    return settings
+    return authorized_staging_settings(request.headers.get("authorization"))
 
 
 def adapter_store(settings: PaywallProofSettings) -> PaywallProofStore:
@@ -174,10 +194,29 @@ def configured_tenant_id() -> str:
     return tenant_id
 
 
+async def limited_body(request: Request) -> bytes:
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_length = int(content_length)
+        except ValueError:
+            raise PaywallProofError("INVALID_REQUEST", 400) from None
+        if declared_length < 0:
+            raise PaywallProofError("INVALID_REQUEST", 400)
+        if declared_length > REQUEST_LIMIT:
+            raise PaywallProofError("REQUEST_TOO_LARGE", 413)
+    chunks: list[bytes] = []
+    received = 0
+    async for chunk in request.stream():
+        received += len(chunk)
+        if received > REQUEST_LIMIT:
+            raise PaywallProofError("REQUEST_TOO_LARGE", 413)
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 async def parse_body(request: Request, model: type[StrictModel]) -> StrictModel:
-    body = await request.body()
-    if len(body) > REQUEST_LIMIT:
-        raise PaywallProofError("REQUEST_TOO_LARGE", 413)
+    body = await limited_body(request)
     try:
         payload = json.loads(body)
         return model.model_validate(payload)
@@ -199,6 +238,38 @@ def entitled(user: UserRecord, price_id: str) -> bool:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class AuthenticatedUser:
+    record: UserRecord
+    price_id: str
+
+
+def ordinary_runtime_settings() -> PaywallProofSettings:
+    settings = get_paywallproof_settings()
+    application = get_settings()
+    if not application.demo_mode or not application.tenant_id:
+        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
+    if settings.database_path is None or settings.price_id is None:
+        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
+    if not settings.price_id or settings.price_id.strip() != settings.price_id:
+        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
+    return settings
+
+
+def authenticated_user(
+    request: Request,
+    settings: Annotated[PaywallProofSettings, Depends(ordinary_runtime_settings)],
+) -> AuthenticatedUser:
+    user = adapter_store(settings).session_user(request.cookies.get("pp_session"))
+    if user is None:
+        raise PaywallProofError("AUTHENTICATION_REQUIRED", 401)
+    if user.tenant_id != configured_tenant_id():
+        raise PaywallProofError("AUTHENTICATION_REQUIRED", 401)
+    if settings.price_id is None:
+        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
+    return AuthenticatedUser(record=user, price_id=settings.price_id)
+
+
 def verify_replay_signature(raw_body: bytes, signature: str, secret: str) -> None:
     if len(signature) > 2_048:
         raise PaywallProofError("INVALID_WEBHOOK_SIGNATURE", 400)
@@ -216,7 +287,7 @@ def verify_replay_signature(raw_body: bytes, signature: str, secret: str) -> Non
         hashlib.sha256,
     ).hexdigest()
     if not any(
-        len(candidate) == 64 and hmac.compare_digest(candidate, expected)
+        len(candidate) == 64 and constant_time_ascii_equal(candidate, expected)
         for candidate in signatures
     ):
         raise PaywallProofError("INVALID_WEBHOOK_SIGNATURE", 400)
@@ -391,9 +462,7 @@ async def replay(
     request: Request,
     settings: Annotated[PaywallProofSettings, Depends(staging_settings)],
 ) -> JSONResponse:
-    raw_body = await request.body()
-    if len(raw_body) > REQUEST_LIMIT:
-        raise PaywallProofError("REQUEST_TOO_LARGE", 413)
+    raw_body = await limited_body(request)
     signature = request.headers.get("paywallproof-replay-signature", "")
     if settings.replay_secret is None or settings.price_id is None:
         raise PaywallProofError("TARGET_UNAVAILABLE", 503)
@@ -403,14 +472,12 @@ async def replay(
     except ValidationError:
         raise PaywallProofError("INVALID_REQUEST", 400) from None
     store = adapter_store(settings)
-    user = store.customer_user(event.data.object.customer)
-    billing = billing_projection(event, user, settings.price_id)
-    outcome = store.apply_event(
+    outcome = store.apply_replay_event(
         event_id=event.id,
         raw_body=raw_body,
         created=event.created,
-        user=user,
-        billing=billing,
+        customer_id=event.data.object.customer,
+        project_billing=lambda user: billing_projection(event, user, settings.price_id),
     )
     return json_response(
         {
@@ -425,15 +492,10 @@ async def replay(
 
 @router.get("/api/me")
 async def current_user(
-    request: Request,
-    settings: Annotated[PaywallProofSettings, Depends(runtime_settings)],
+    session: Annotated[AuthenticatedUser, Depends(authenticated_user)],
 ) -> JSONResponse:
-    user = adapter_store(settings).session_user(request.cookies.get("rio_session"))
-    if user is None:
-        raise PaywallProofError("AUTHENTICATION_REQUIRED", 401)
-    if settings.price_id is None:
-        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
-    can_export = entitled(user, settings.price_id)
+    user = session.record
+    can_export = entitled(user, session.price_id)
     return json_response(
         {
             "principalId": user.principal_id,
@@ -449,18 +511,71 @@ async def current_user(
 
 @router.get("/api/export")
 async def pipeline_export(
-    request: Request,
-    settings: Annotated[PaywallProofSettings, Depends(runtime_settings)],
+    session: Annotated[AuthenticatedUser, Depends(authenticated_user)],
 ) -> JSONResponse:
-    user = adapter_store(settings).session_user(request.cookies.get("rio_session"))
-    if user is None:
-        raise PaywallProofError("AUTHENTICATION_REQUIRED", 401)
-    if settings.price_id is None:
-        raise PaywallProofError("TARGET_UNAVAILABLE", 503)
-    if not entitled(user, settings.price_id):
+    user = session.record
+    if not entitled(user, session.price_id):
         raise PaywallProofError("ACCESS_DENIED", 403)
     try:
         snapshot = pipeline_export_snapshot(user.tenant_id)
     except RuntimeError:
         raise PaywallProofError("TARGET_UNAVAILABLE", 503) from None
-    return json_response({"fixtureMarker": user.fixture_marker, **snapshot})
+    return json_response(
+        {
+            "fixtureMarker": user.fixture_marker,
+            "executionMode": user.billing_mode,
+            **snapshot,
+        }
+    )
+
+
+STAGING_METHODS = [
+    "GET",
+    "POST",
+    "PUT",
+    "PATCH",
+    "DELETE",
+    "OPTIONS",
+    "HEAD",
+    "TRACE",
+    "CONNECT",
+]
+
+
+@router.api_route(
+    "/staging",
+    methods=STAGING_METHODS,
+    include_in_schema=False,
+)
+async def staging_root(
+    settings: Annotated[PaywallProofSettings, Depends(staging_settings)],
+) -> JSONResponse:
+    del settings
+    return json_response({"error": "NOT_FOUND"}, 404)
+
+
+@router.api_route(
+    "/staging/{unmatched_path:path}",
+    methods=STAGING_METHODS,
+    include_in_schema=False,
+)
+async def unknown_staging_route(
+    unmatched_path: str,
+    settings: Annotated[PaywallProofSettings, Depends(staging_settings)],
+) -> JSONResponse:
+    del unmatched_path, settings
+    return json_response({"error": "NOT_FOUND"}, 404)
+
+
+@router.api_route(
+    "/api/me",
+    methods=["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    include_in_schema=False,
+)
+@router.api_route(
+    "/api/export",
+    methods=["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
+    include_in_schema=False,
+)
+async def unsupported_feature_method() -> JSONResponse:
+    return json_response({"error": "METHOD_NOT_ALLOWED"}, 405)

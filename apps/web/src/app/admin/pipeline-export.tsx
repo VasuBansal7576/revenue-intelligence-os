@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 
+import { dealDetailHref } from "../deal-navigation";
 import { pipelineExportState, type PipelineExportState } from "./pipeline-export-contract";
 
 export function PipelineExport() {
@@ -39,7 +41,10 @@ export function PipelineExport() {
       </div>
       <div className="panel-body pipeline-export-body">
         <div>
-          <p>Download the current deal pipeline only when the active account has a confirmed paid subscription.</p>
+          <p>
+            Check whether the current synthetic lifecycle state permits this staging export. Local replay does not prove
+            payment-provider behavior.
+          </p>
           <button
             data-testid="pipeline-export-button"
             disabled={!ready || state.status === "loading"}
@@ -57,12 +62,26 @@ export function PipelineExport() {
         >
           {state.status === "idle" ? <span>No export requested.</span> : null}
           {state.status === "loading" ? <span>Reading current entitlement…</span> : null}
-          {state.status === "denied" ? <span>Access denied. A paid plan is required.</span> : null}
+          {state.status === "denied" ? <span>Access denied by the staging entitlement rule.</span> : null}
           {state.status === "unavailable" ? <span>Export unavailable. Try again after checking the service.</span> : null}
           {state.status === "allowed" ? (
             <>
-              <span>{state.recordCount} deal rows ready from {state.exportId}.</span>
-              <pre>{state.fixtureMarker}</pre>
+              <strong>Synthetic local replay</strong>
+              <span>
+                {state.recordCount} deal rows ready from {state.exportId}.
+              </span>
+              <ul className="pipeline-export-rows">
+                {state.rows.map((row) => {
+                  const href = dealDetailHref(row.id);
+                  return (
+                    <li key={row.id}>
+                      {href ? <Link href={href}>{row.name}</Link> : <span>{row.name}</span>}
+                      <code>{row.id}</code>
+                    </li>
+                  );
+                })}
+              </ul>
+              <pre aria-label="Private fixture marker">{state.fixtureMarker}</pre>
             </>
           ) : null}
         </div>

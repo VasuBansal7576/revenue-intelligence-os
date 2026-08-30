@@ -18,7 +18,11 @@ def pipeline_export_snapshot(tenant_id: str) -> JsonMap:
         ),
         None,
     )
-    if export is None:
+    if (
+        export is None
+        or string_field(export, "export_type") != "pipeline_snapshot"
+        or string_field(export, "status") != "ready"
+    ):
         raise RuntimeError("PIPELINE_EXPORT_NOT_READY")
     deals = records_by_type(records, "deal")
     return {
