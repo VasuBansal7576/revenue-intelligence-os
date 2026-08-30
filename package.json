@@ -2,6 +2,9 @@
   "name": "causal-deal-intelligence",
   "private": true,
   "packageManager": "npm@11.11.0",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "workspaces": [
     "apps/*",
     "packages/*",
@@ -11,7 +14,8 @@
     "dev": "npm --workspace @causal-deal/web run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "npm --workspace @causal-deal/hydradb-client run test && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=apps/api python -m pytest apps/api/tests",
+    "test": "npm --workspace @causal-deal/hydradb-client run test && npm --workspace @causal-deal/web run test && npm run test:api",
+    "test:api": "bash scripts/test-api.sh",
     "check": "npm run test && npm run typecheck && npm run build"
   },
   "devDependencies": {

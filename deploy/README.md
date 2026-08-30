@@ -14,7 +14,10 @@ sudo systemctl enable --now cdi-api cdi-web
 Build before starting web:
 
 ```bash
-npm install
+node --version # ^20.19.0 or >=22.12.0
+npm ci
+python3 -m venv .venv
+.venv/bin/python -m pip install -r apps/api/requirements.txt
 npm run build
 ```
 

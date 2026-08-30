@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 
 import { formatDateTime, formatMoney } from "./deals/[id]/format";
 import { Badge } from "./deals/[id]/ui";
+import { dealDetailHref } from "./deal-navigation";
 import { isRecord, loadRevenueRoute, routeSpec, type RecordMap, type RevenueRouteKey, type RouteSpec } from "./revenue-route-data";
 
 function textValue(value: unknown): string {
@@ -52,7 +53,7 @@ function badgeTone(value: string) {
 function detailHref(route: RevenueRouteKey, record: RecordMap): string | null {
   if (route !== "deals") return null;
   const id = record["id"];
-  return typeof id === "string" ? `/deals/${encodeURIComponent(id)}` : null;
+  return typeof id === "string" ? dealDetailHref(id) : null;
 }
 
 function RecordRow({ route, spec, record }: { readonly route: RevenueRouteKey; readonly spec: RouteSpec; readonly record: RecordMap }) {
@@ -118,7 +119,7 @@ function RouteSection({ children, title }: { readonly children: ReactNode; reado
   );
 }
 
-export async function RevenueRoutePage({ route }: { readonly route: RevenueRouteKey }) {
+export async function RevenueRoutePage({ after, route }: { readonly after?: ReactNode; readonly route: RevenueRouteKey }) {
   const spec = routeSpec(route);
   const data = await loadRevenueRoute(route);
   if (data.kind === "setup_required") return <SetupRequired message={data.message} />;
@@ -150,6 +151,7 @@ export async function RevenueRoutePage({ route }: { readonly route: RevenueRoute
           </RouteSection>
         ))}
       </div>
+      {after}
     </main>
   );
 }

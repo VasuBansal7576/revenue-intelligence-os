@@ -87,7 +87,7 @@ Deal-scoped records need `tenant_id` and `deal_id`. Tenant-wide records need `te
 Start API and web after exporting credentials:
 
 ```bash
-PYTHONPATH=apps/api python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+PYTHONPATH=apps/api "${CDI_PYTHON:-.venv/bin/python}" -m uvicorn app.main:app --host 127.0.0.1 --port 8010
 CDI_API_BASE_URL=http://127.0.0.1:8010 npm run dev
 ```
 

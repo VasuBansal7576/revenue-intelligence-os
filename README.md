@@ -7,6 +7,18 @@ The demo and production paths are intentionally separate:
 - Local demo proof is source-backed and runs without provider credentials.
 - Live HydraDB, LLM, and CRM work is credential-gated and must fail closed when secrets or seeded records are missing.
 
+## Install local dependencies
+
+Use Node.js `^20.19.0` or `>=22.12.0` and Python 3.12:
+
+```bash
+npm ci
+python3 -m venv .venv
+.venv/bin/python -m pip install -r apps/api/requirements.txt pytest httpx
+```
+
+Root test commands read `CDI_PYTHON`. If it is unset, `scripts/test-api.sh` runs `python3`.
+
 ## Local Demo Proof
 
 ```bash
@@ -26,18 +38,16 @@ This proof checks the runnable docs surface, npm script listing, the seeded `CDI
 Run the actual local DealTrace workbench with seeded Northstar data:
 
 ```bash
-npm install
 CDI_DEMO_MODE=1 \
 CDI_TENANT_ID=tenant_test \
 CDI_AUTH_TOKEN=test-token \
 PYTHONPATH=apps/api \
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
 ```
 
 In a second terminal:
 
 ```bash
-rm -rf apps/web/.next
 CDI_API_BASE_URL=http://127.0.0.1:8010 \
 CDI_TENANT_ID=tenant_test \
 CDI_AUTH_TOKEN=test-token \
@@ -76,6 +86,49 @@ http://127.0.0.1:3002/deals/deal_northstar_expansion
 ```
 
 Only run one Next dev server against `apps/web/.next` at a time; the directory is generated and safe to remove between local proof passes.
+
+## Run the PaywallProof staging target
+
+The adapter binds PaywallProof fixtures to the seeded Revenue Intelligence OS tenant. A successful export returns the private fixture marker with the real `export_pipeline_snapshot` job and its two deal rows. The marker proves user isolation. It is not the exported product data.
+
+Start the API from a committed checkout:
+
+```bash
+TARGET_COMMIT="$(git rev-parse HEAD)"
+CDI_DEMO_MODE=1 \
+NODE_ENV=test \
+CDI_TENANT_ID=tenant_test \
+CDI_AUTH_TOKEN=test-token \
+PAYWALLPROOF_STAGING_ENABLED=1 \
+PAYWALLPROOF_ENVIRONMENT=test \
+PAYWALLPROOF_ADAPTER_TOKEN=replace-with-random-local-token \
+PAYWALLPROOF_REPLAY_SECRET=replace-with-a-different-random-local-secret \
+PAYWALLPROOF_PRICE_ID=price_revenue_pipeline_monthly \
+PAYWALLPROOF_BUILD_ID="$TARGET_COMMIT" \
+PAYWALLPROOF_DATABASE_PATH=.cdi/paywallproof-target.sqlite \
+PYTHONPATH=apps/api \
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+Build the existing web app with the local API rewrite:
+
+```bash
+CDI_API_BASE_URL=http://127.0.0.1:8010 \
+npm --workspace @causal-deal/web run build
+```
+
+Start the built app on the target origin:
+
+```bash
+CDI_API_BASE_URL=http://127.0.0.1:8010 \
+CDI_TENANT_ID=tenant_test \
+CDI_AUTH_TOKEN=test-token \
+npm --workspace @causal-deal/web exec next -- start --hostname 127.0.0.1 --port 3001
+```
+
+Open `http://127.0.0.1:3001/admin`. The Next server keeps `/admin` on the product UI and sends `/staging/*`, `/api/export`, and `/api/me` to the local API on the same target origin. An allowed export is labeled `Synthetic local replay`, lists each source-backed deal ID, and links records that have a complete detail workbench.
+
+Use PaywallProof `local_replay` mode for this proof. The adapter calls no Polar, HydraDB, LLM, or CRM provider, so it does not validate payment-provider behavior. The production launch script sets `NODE_ENV=production`; `.env.production.example` also disables the adapter. Either guard makes every `/staging/*` route return 404 while leaving ordinary product routes separate.
 
 ## Live Runtime Env
 
@@ -124,7 +177,7 @@ export CDI_SERVICE_TOKEN_AUDIENCE="providers"
 ## Live Run
 
 ```bash
-npm install
+npm ci
 npm run build
 scripts/production-start-api.sh
 scripts/production-start-web.sh
@@ -149,7 +202,7 @@ bash scripts/t5-docs-proof.sh
 Full product gate:
 
 ```bash
-npm run check
+CDI_PYTHON=.venv/bin/python npm run check
 ```
 
 Production runtime smoke gate:
@@ -221,9 +274,9 @@ The credential handoff verdict is explicit: live provider behavior is not proven
 
 Deployment handoff artifacts are in `.env.production.example`, `scripts/production-start-api.sh`, `scripts/production-start-web.sh`, `scripts/production-smoke.sh`, `deploy/systemd/`, and `deploy/nginx/`.
 
-## npm Audit Risk Note
+## Dependency Gate
 
-Latest local `npm audit --json` exits `1` with two moderate findings: `postcss` XSS exposure pulled through `next`. The suggested automated fix downgrades the app to `next@9.3.3`, and current stable `next@16.2.9` still pins `postcss@8.4.31`; do not apply the forced downgrade as a production fix.
+The lockfile uses Next.js 16.3.3 and a supported Node.js runtime. Run `npm audit --package-lock-only --audit-level=high` with `CDI_PYTHON=.venv/bin/python npm run check`; pull requests enforce both commands.
 
 ## Docs
 

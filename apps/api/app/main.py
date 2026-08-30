@@ -11,6 +11,12 @@ from app.external import JsonMap
 from app.intelligence.router import router as intelligence_router
 from app.ingestion.router import router as ingestion_router
 from app.knowledge.router import router as knowledge_router
+from app.paywallproof import (
+    PaywallProofError,
+    error_response as paywallproof_error_response,
+    router as paywallproof_router,
+)
+from app.paywallproof.boundary import StagingBoundaryMiddleware
 from app.pipeline.router import router as pipeline_router
 from app.revenue.router import router as revenue_router
 from app.temporal.router import router as temporal_router
@@ -25,6 +31,7 @@ PROVIDER_REQUIREMENTS: Final = (
 
 app = FastAPI(title="Causal Deal Intelligence API", version="0.1.0")
 app.middleware("http")(tenant_boundary_middleware)
+app.add_middleware(StagingBoundaryMiddleware)
 app.include_router(deals_router)
 app.include_router(intelligence_router)
 app.include_router(ingestion_router)
@@ -33,6 +40,10 @@ app.include_router(crm_router)
 app.include_router(pipeline_router)
 app.include_router(temporal_router)
 app.include_router(revenue_router)
+app.include_router(paywallproof_router)
+
+
+app.add_exception_handler(PaywallProofError, paywallproof_error_response)
 
 
 @app.exception_handler(MissingConfigurationError)

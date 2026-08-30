@@ -49,6 +49,20 @@ select {
   font: inherit;
 }
 
+button {
+  border: 1px solid var(--accent-primary);
+  border-radius: 6px;
+  padding: var(--space-2) var(--space-4);
+  background: transparent;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: wait;
+  opacity: 0.65;
+}
+
 code {
   font-family: SFMono-Regular, Consolas, "Liberation Mono", monospace;
   font-size: 12px;
@@ -206,6 +220,75 @@ a:hover {
   max-height: none;
   overflow: auto;
   padding: var(--space-4);
+}
+
+.pipeline-export-panel {
+  margin-top: var(--space-4);
+}
+
+.pipeline-export-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(280px, 0.65fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.pipeline-export-body p {
+  max-width: 66ch;
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+}
+
+.pipeline-export-result {
+  display: grid;
+  gap: var(--space-2);
+  min-height: 88px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: var(--space-4);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+}
+
+.pipeline-export-result strong {
+  color: var(--status-success);
+}
+
+.pipeline-export-rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pipeline-export-rows li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2);
+  border-top: 1px solid var(--border-subtle);
+  padding-top: var(--space-2);
+}
+
+.pipeline-export-rows a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.pipeline-export-result-allowed {
+  border-color: var(--status-success);
+}
+
+.pipeline-export-result-denied {
+  border-color: var(--status-error);
+}
+
+.pipeline-export-result pre {
+  margin: var(--space-3) 0 0;
+  color: var(--status-success);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .deal-list {
@@ -562,7 +645,8 @@ a:hover {
   .score-grid,
   .graph-node-grid,
   .memory-replay,
-  .answer-grid {
+  .answer-grid,
+  .pipeline-export-body {
     grid-template-columns: 1fr;
   }
 
