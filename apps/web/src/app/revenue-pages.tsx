@@ -118,7 +118,7 @@ function RouteSection({ children, title }: { readonly children: ReactNode; reado
   );
 }
 
-export async function RevenueRoutePage({ route }: { readonly route: RevenueRouteKey }) {
+export async function RevenueRoutePage({ after, route }: { readonly after?: ReactNode; readonly route: RevenueRouteKey }) {
   const spec = routeSpec(route);
   const data = await loadRevenueRoute(route);
   if (data.kind === "setup_required") return <SetupRequired message={data.message} />;
@@ -150,6 +150,7 @@ export async function RevenueRoutePage({ route }: { readonly route: RevenueRoute
           </RouteSection>
         ))}
       </div>
+      {after}
     </main>
   );
 }

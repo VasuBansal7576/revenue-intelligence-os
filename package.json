@@ -11,7 +11,7 @@
     "dev": "npm --workspace @causal-deal/web run dev",
     "build": "turbo run build",
     "typecheck": "turbo run typecheck",
-    "test": "npm --workspace @causal-deal/hydradb-client run test && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=apps/api python -m pytest apps/api/tests",
+    "test": "npm --workspace @causal-deal/hydradb-client run test && npm --workspace @causal-deal/web run test && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=apps/api python -m pytest apps/api/tests",
     "check": "npm run test && npm run typecheck && npm run build"
   },
   "devDependencies": {

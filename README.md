@@ -77,6 +77,48 @@ http://127.0.0.1:3002/deals/deal_northstar_expansion
 
 Only run one Next dev server against `apps/web/.next` at a time; the directory is generated and safe to remove between local proof passes.
 
+## Validate the PaywallProof staging adapter
+
+The adapter binds PaywallProof fixtures to the seeded Revenue Intelligence OS tenant. A successful export returns the private fixture marker with the real `export_pipeline_snapshot` job and its two deal rows. The marker proves user isolation. It is not the exported product data.
+
+Start the API from a committed checkout:
+
+```bash
+TARGET_COMMIT="$(git rev-parse HEAD)"
+CDI_DEMO_MODE=1 \
+CDI_TENANT_ID=tenant_test \
+CDI_AUTH_TOKEN=test-token \
+PAYWALLPROOF_STAGING_ENABLED=1 \
+PAYWALLPROOF_ENVIRONMENT=test \
+PAYWALLPROOF_ADAPTER_TOKEN=replace-with-random-local-token \
+PAYWALLPROOF_REPLAY_SECRET=replace-with-a-different-random-local-secret \
+PAYWALLPROOF_PRICE_ID=price_revenue_pipeline_monthly \
+PAYWALLPROOF_BUILD_ID="$TARGET_COMMIT" \
+PAYWALLPROOF_DATABASE_PATH=.cdi/paywallproof-target.sqlite \
+PYTHONPATH=apps/api \
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8010
+```
+
+Build the existing web app with the local API rewrite:
+
+```bash
+CDI_API_BASE_URL=http://127.0.0.1:8010 \
+npm --workspace @causal-deal/web run build
+```
+
+Start the built app on the target origin:
+
+```bash
+CDI_API_BASE_URL=http://127.0.0.1:8010 \
+CDI_TENANT_ID=tenant_test \
+CDI_AUTH_TOKEN=test-token \
+npm --workspace @causal-deal/web exec next -- start --hostname 127.0.0.1 --port 3001
+```
+
+Open `http://127.0.0.1:3001/admin`. The Next server keeps `/admin` on the product UI and sends `/staging/*`, `/api/export`, and `/api/me` to the local API on the same target origin.
+
+Use PaywallProof `local_replay` mode for this proof. The adapter calls no Polar, HydraDB, LLM, or CRM provider. `.env.production.example` sets `PAYWALLPROOF_STAGING_ENABLED=0` and `PAYWALLPROOF_ENVIRONMENT=production`, which hides every adapter route in production.
+
 ## Live Runtime Env
 
 ```bash
